@@ -1,14 +1,21 @@
-use crate::{config::BoxError, policy::extract_validated_hostname};
-use hickory_resolver::TokioResolver;
+use crate::{config::BoxError, policy::extract_validated_hostname, sandbox::UNBOUND_DOT_PORT};
+use hickory_resolver::{
+    config::{NameServerConfig, ResolverConfig, ResolverOpts, TlsClientConfig},
+    name_server::TokioConnectionProvider,
+    proto::xfer::Protocol,
+    TokioResolver,
+};
 use hyper::Uri;
 use rustls::{
+    pki_types::{pem::PemObject, CertificateDer},
     server::{ClientHello, ResolvesServerCert},
     sign::CertifiedKey,
+    ClientConfig, RootCertStore,
 };
 use std::{
     collections::HashMap,
     future::Future,
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -50,4 +57,35 @@ impl tower_service::Service<Uri> for DotDnssecResolver {
                 .into_iter())
         })
     }
+}
+
+pub fn build_dot_dnssec_resolver(dot_cert_path: &str) -> Result<DotDnssecResolver, BoxError> {
+    let dot_ca = CertificateDer::pem_file_iter(dot_cert_path)?.collect::<Result<Vec<_>, _>>()?;
+    let mut dot_roots = RootCertStore::empty();
+    for c in dot_ca {
+        dot_roots.add(c)?;
+    }
+
+    let mut client_cfg = ClientConfig::builder()
+        .with_root_certificates(dot_roots)
+        .with_no_client_auth();
+    client_cfg.alpn_protocols = vec![b"dot".to_vec()];
+
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), UNBOUND_DOT_PORT);
+    let mut ns = NameServerConfig::new(addr, true, Protocol::Tls);
+    ns.tls_dns_name = Some("localhost".to_string());
+    ns.tls_config = Some(TlsClientConfig(Arc::new(client_cfg)));
+
+    let mut r_cfg = ResolverConfig::new();
+    r_cfg.add_name_server(ns);
+
+    let mut r_opts = ResolverOpts::default();
+    r_opts.validate = true;
+    r_opts.authentic_data = true;
+
+    let resolver = TokioResolver::builder_with_config(r_cfg, TokioConnectionProvider::default())
+        .with_options(r_opts)
+        .build()?;
+
+    Ok(DotDnssecResolver(resolver))
 }

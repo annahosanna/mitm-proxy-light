@@ -1,14 +1,11 @@
 use crate::policy::extract_validated_hostname;
 use hyper::header::{HeaderName, HeaderValue};
-use rustls::sign::CertifiedKey;
-use serde::Deserialize;
-use std::{
-    collections::HashMap,
-    fs::{self, File},
-    io::BufReader,
-    net::SocketAddr,
-    sync::Arc,
+use rustls::{
+    pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
+    sign::CertifiedKey,
 };
+use serde::Deserialize;
+use std::{collections::HashMap, fs, net::SocketAddr, sync::Arc};
 use zeroize::Zeroizing;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -135,10 +132,9 @@ pub fn load_config_and_certs(
 
         let crt_path = format!("{cert_dir}/{host}.crt");
         let key_path = format!("{cert_dir}/{host}.key");
-        let cert_chain = rustls_pemfile::certs(&mut BufReader::new(File::open(&crt_path)?))
-            .collect::<Result<Vec<_>, _>>()?;
-        let priv_key = rustls_pemfile::private_key(&mut BufReader::new(File::open(&key_path)?))?
-            .ok_or_else(|| format!("Missing private key in {key_path}"))?;
+        let cert_chain =
+            CertificateDer::pem_file_iter(&crt_path)?.collect::<Result<Vec<_>, _>>()?;
+        let priv_key = PrivateKeyDer::from_pem_file(&key_path)?;
         let signing_key = rustls::crypto::ring::sign::any_supported_type(&priv_key)?;
         certs.insert(
             host.clone(),
