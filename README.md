@@ -50,3 +50,131 @@ The overall architecture is meant to be:
   - Zero Trust and OS hardening.
   - Isolating the rest of the build and development environment.
   - Honeypots and Tarpits (Traditional or tailored to LLMs).
+
+### Overview of other Seoul VMM
+
+- vm-editor (Air-Gapped Zed Backend):
+  - Boots a read-only Alpine rootfs (ro) supervised by s6.
+  - Runs zed-remote-server as UID 1000 and language servers (pyright, tsserver) under an unprivileged UID 3000 (lsp-worker) with emptyenv and read-only access to stripped /workspace/deps.
+  - Zed's AI settings exclude /workspace/deps from context indexing to block hidden prompt injections.
+- vm-builder (Ephemeral Dependency & Compiler Sandbox):
+  - Boots a read-only Alpine rootfs with a RAM-backed tmpfs workspace.
+  - Receives /workspace/src as a one-way tar stream, enforces ignore-scripts=true and --only-binary=:all:
+  - fetches dependencies via vm-proxy
+  - strips executable bits (chmod -R a-x) and symlinks from /workspace/deps
+  - emits a return tar plus a lockfile.patch.
+- vm-git (Minimal Hardware Key Bridge):
+  - Contains only Alpine, s6, openssh-client, and git (zero Python, Node, or Rust runtimes).
+  - Applies verified lockfile patches
+  - disables repo-level hooks (core.hooksPath=/dev/null)
+  - uses your forwarded YubiKey socket to push signed commits exclusively to your GitHub organization.
+- vm-proxy (Layer-7 TLS Inspection):
+  - Terminates TLS for outbound requests using an internal CA
+  - injects API/registry credentials from a locked s6-envdir
+  - blocks POST/PUT requests to https://github.com (preventing Hades-style public repo dead-drops) (TO DO)
+- vm-runner (Disposable Execution Sandbox):
+  - Receives compiled binaries via one-way tar,
+  - runs tests inside an ephemeral tmpfs with zero access to source code or credentials,
+  - and is destroyed immediately after execution.
+- Other functionality (TODO):
+  - Rejects any package published within the last 72 hours using a private Nexus or Artifactory repository.
+  - A seperate Seoul VMM for pushing packages and watch for cached credentials in:
+    - Git Credential Helpers:
+      - ~/.git-credentials (plaintext tokens)
+      - ~/.config/git/credentials.
+    - GitHub CLI (gh):
+      - ~/.config/gh/hosts.yml (stores OAuth tokens in plaintext unless configured to use the OS keyring).
+    - GitLab CLI (glab):
+      - ~/.config/glab-cli/config.yml
+    - SSH Keys & Agent:
+      - ~/.ssh/ (id_rsa, id_ed25519, config, known_hosts)
+      - Active keys loaded into the running ssh-agent socket ($SSH_AUTH_SOCK)
+    - Python / PyPI:
+      - ~/.pypirc (contains upload API tokens in plaintext)
+      - ~/.config/pip/pip.conf (often embeds private index URLs with credentials).
+    - Node.js / npm & Yarn:
+      - ~/.npmrc (stores _authToken values)
+      - ~/.yarnrc.yml.
+    - Java / Maven & Gradle:
+      - ~/.m2/settings.xml (Sonatype/Maven Central tokens)
+      - ~/.gradle/gradle.properties.
+    - Rust / Cargo & Go:
+      - ~/.cargo/credentials.toml
+      - ~/.netrc (frequently used by Go modules for private Git authentication).
+    - Docker & Container Registries:
+      - ~/.docker/config.json (stores Base64-encoded registry credentials or links to credential helpers).
+    - AWS:
+      - ~/.aws/credentials
+      - ~/.aws/config (including cached SSO tokens in ~/.aws/sso/cache/).
+    - Google Cloud (GCP):
+      - ~/.config/gcloud/ (specifically credentials.db, access_tokens.db, and application_default_credentials.json).
+    - Microsoft Azure:
+      - ~/.azure/ (accessTokens.json and msal_token_cache.json).
+    - Kubernetes & Terraform:
+      - ~/.kube/config (cluster certificates and bearer tokens)
+      - ~/.terraform.d/credentials.tfrc.json.
+    - Environment Variables:
+      - GitHub:
+        - GITHUB_TOKEN, GH_TOKEN, GITHUB_PAT, GITHUB_ACTOR, ACTIONS_ID_TOKEN_REQUEST_TOKEN, ACTIONS_RUNTIME_TOKEN
+      - GitLab:
+        - GITLAB_TOKEN, GL_TOKEN, CI_JOB_TOKEN, CI_REGISTRY_PASSWORD, CI_DEPLOY_PASSWORD
+      - Bitbucket / CircleCI / Travis:
+        - BITBUCKET_TOKEN, CIRCLE_TOKEN, TRAVIS_API_TOKEN
+      - Python / PyPI:
+        - TWINE_PASSWORD, TWINE_USERNAME, UV_PUBLISH_TOKEN, POETRY_PYPI_TOKEN_PYPI, PIP_INDEX_URL (often embeds https://user:token@...)
+      - Node.js / npm / Yarn:
+        - NPM_TOKEN, NODE_AUTH_TOKEN, YARN_NPM_AUTH_TOKEN
+      - Cargo / NuGet / RubyGems:
+        - CARGO_REGISTRY_TOKEN, NUGET_API_KEY, GEM_HOST_API_KEY
+      - AWS:
+        - AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, AWS_SECURITY_TOKEN, AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
+      - Google Cloud (GCP):
+        - GOOGLE_APPLICATION_CREDENTIALS (points to the key file), CLOUDSDK_AUTH_ACCESS_TOKEN, GOOGLE_OAUTH_ACCESS_TOKEN
+      - Microsoft Azure:
+        - AZURE_CLIENT_SECRET, AZURE_CLIENT_ID, AZURE_TENANT_ID, ARM_CLIENT_SECRET, ARM_ACCESS_KEY
+      - HashiCorp / Terraform / Vault:
+        - VAULT_TOKEN, TF_TOKEN_app_terraform_io, CONSUL_HTTP_TOKEN
+      - DigitalOcean / Cloudflare / Vercel / Fly.io:
+        - DIGITALOCEAN_ACCESS_TOKEN, CLOUDFLARE_API_TOKEN, VERCEL_TOKEN, FLY_API_TOKEN
+      - AI Providers:
+        - OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, HF_TOKEN (Hugging Face), REPLICATE_API_TOKEN
+      - Messaging & Monitoring:
+        - SLACK_BOT_TOKEN, SLACK_WEBHOOK_URL, DISCORD_TOKEN, DATADOG_API_KEY, SENTRY_AUTH_TOKEN
+      - Databases & Auth:
+        - DATABASE_URL, POSTGRES_PASSWORD, REDIS_URL, STRIPE_SECRET_KEY, JWT_SECRET, SECRET_KEY
+    - Local .env Files & Shell History:
+      - .env files across your ~/projects or ~/dev folders
+      - ~/.bash_history or ~/.zsh_history (if tokens were ever pasted into a command).
+    - Browser Session & Cookie Databases:
+      - Local SQLite databases for Chrome, Firefox, Edge, or Brave (e.g., ~/.config/google-chrome/Default/Cookies or Login Data) containing active session cookies for GitHub, AWS Console, or PyPI—allowing attackers to bypass 2FA if they extract the session token.
+    - OS Keyrings:
+      - macOS Keychain, Windows Credential Manager, and Linux Secret Service (gnome-keyring / kwallet), which malware can query if unlocked during your active desktop session.
+    - Cloud Metadata Endpoints:
+      - AWS (EC2): Uses the link-local IP 169.254.169.254. Malware sends a GET request to the path /latest/meta-data/iam/security-credentials/ to list the attached role name dynamically, then appends that role name to fetch the temporary AccessKeyId, SecretAccessKey, and Token. Under IMDSv2, it must first send a PUT request to /latest/api/token with the header X-aws-ec2-metadata-token-ttl-seconds to obtain a session token.
+      - AWS (ECS / Fargate): Uses the task metadata IP 169.254.170.2 combined with the relative path stored in the $AWS_CONTAINER_CREDENTIALS_RELATIVE_URI environment variable.
+      - Google Cloud (GCE / GKE): Uses 169.254.169.254 at the path /computeMetadata/v1/instance/service-accounts/default/token with the mandatory header Metadata-Flavor: Google to obtain a short-lived OAuth2 bearer token (and checks /computeMetadata/v1/instance/attributes/startup-script for bootstrap secrets).
+      - Microsoft Azure: Uses 169.254.169.254 at the path /metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://azure.com with the header Metadata: true to extract a Managed Identity access token.
+      - DigitalOcean: Uses 169.254.169.254 at /metadata/v1.json with no custom headers required, exposing droplet metadata, SSH keys, and user-data scripts.
+      - Oracle Cloud (OCI): Uses 169.254.169.254 at /opc/v2/instance/ with the header Authorization: Bearer Oracle (whereas older v1 endpoints used /opc/v1/instance/ without the header).
+      - Alibaba Cloud: Uses the link-local IP 100.100.100.200 at /latest/meta-data/ram/security-credentials/—querying that base path returns the RAM role name, and appending it retrieves STS credentials.
+      - Kubernetes (Pod Service Account): Does not use an IP endpoint; it mounts the JWT token directly on disk at /var/run/secrets/kubernetes.io/serviceaccount/token unless automountServiceAccountToken: false is set.
+    - Local Daemons, Sockets, & IPC Interfaces
+      - SSH Agent Socket ($SSH_AUTH_SOCK): Malware doesn't need to crack a passphrase-protected private key if it can connect to the running ssh-agent Unix socket and ask the agent to sign authentication challenges directly (including SSH commit signing).
+      - GPG Agent (~/.gnupg/): Similar to ssh-agent, if a GPG passphrase is cached in gpg-agent, malware can invoke gpg --decrypt on encrypted files (like pass password store entries) or sign malicious Git commits/tags.
+      - Docker & Containerd Sockets (/var/run/docker.sock): Any process with access to the Docker socket can mount the host root filesystem (-v /:/host) to read root-owned secrets or inspect environment variables of every running container (docker inspect).
+      - D-Bus / Secret Service API (Linux): On Linux desktop sessions, any process running under your user ID can query org.freedesktop.secrets via D-Bus to read unlocked passwords from GNOME Keyring or KWallet without needing a master password prompt.
+    - Databases, Caches, & Data Engineering Tools
+      - PostgreSQL Password File: ~/.pgpass (plaintext hostname:port:database:username:password entries).
+      - MySQL / MariaDB: ~/.my.cnf ([client] password blocks) and ~/.mysql_history.
+      - Redis & MongoDB: ~/.rediscli_history and ~/.mongosh/ history files (often contain connection strings with embedded credentials).
+      - Snowflake / dbt / Databricks: ~/.snowsql/config, ~/.dbt/profiles.yml, and ~/.databrickscfg (store long-lived warehouse passwords, private keys, and personal access tokens).
+    - Messaging, Collaboration, & SaaS CLIs
+      - Slack / Discord / Teams: Local Electron app storage (~/.config/Slack/Local Storage/leveldb/) containing session tokens (xoxc- / xoxd- cookies) that bypass MFA.
+      - Stripe / Twilio / Heroku / Netlify: ~/.config/stripe/config.toml, ~/.twilio-cli/, ~/.netrc (Heroku CLI), and ~/.config/netlify/config.json.
+      - Atlassian (Jira / Confluence) & Linear: ~/.config/.jira/.config.yml and local CLI credential caches.
+      - 1Password / Bitwarden CLI Sessions: Active session tokens in environment variables (OP_SESSION_*, BW_SESSION) or unlocked biometric IPC sockets if the desktop app is currently unlocked.
+    - IDE, AI Coding Assistant, & Local Dev Stores
+      - VS Code / Cursor / Windsurf Extensions: Extension global storage (~/.config/Code/User/globalStorage/) and OS-keychain-backed SecretStorage entries used by Copilot, AWS Toolkit, GitLens, and database extensions.
+      - Local AI & MCP Configs: ~/.claude.json, ~/.cursor/mcp.json, or ~/.config/cline/ files where developers frequently hardcode API keys (ANTHROPIC_API_KEY, GITHUB_TOKEN, database URLs) for Model Context Protocol (MCP) servers.
+      - Postman / Insomnia / Bruno: Local workspace JSON/SQLite exports (~/Postman/ or ~/.config/Insomnia/) containing saved Bearer tokens, OAuth client secrets, and environment variables.
+      - macOS Keychain & Windows DPAPI: On macOS, security find-generic-password can read items whose ACLs allow all applications; on Windows, any process running as the user can decrypt DPAPI blobs (used by Chrome, Edge, and PowerShell Export-Clixml credentials).
