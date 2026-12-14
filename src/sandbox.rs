@@ -35,6 +35,9 @@ pub fn bind_pinned_interface(
     };
     let socket = Socket::new(domain, Type::STREAM, Some(SockProtocol::TCP))?;
     socket.set_reuse_address(true)?;
+    if addr.is_ipv6() {
+        socket.set_only_v6(true)?;
+    }
     socket.bind_device(Some(iface.as_bytes()))?;
     socket.set_nonblocking(true)?;
     socket.bind(&addr.into())?;

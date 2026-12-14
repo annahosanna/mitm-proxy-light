@@ -1,6 +1,6 @@
 use crate::{config::BoxError, policy::extract_validated_hostname, sandbox::UNBOUND_DOT_PORT};
 use hickory_resolver::{
-    config::{NameServerConfig, ResolverConfig, ResolverOpts, TlsClientConfig},
+    config::{LookupIpStrategy, NameServerConfig, ResolverConfig, ResolverOpts, TlsClientConfig},
     name_server::TokioConnectionProvider,
     proto::xfer::Protocol,
     TokioResolver,
@@ -15,7 +15,7 @@ use rustls::{
 use std::{
     collections::HashMap,
     future::Future,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -70,21 +70,24 @@ pub fn build_dot_dnssec_resolver(dot_cert_path: &str) -> Result<DotDnssecResolve
         .with_root_certificates(dot_roots)
         .with_no_client_auth();
     client_cfg.alpn_protocols = vec![b"dot".to_vec()];
-
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), UNBOUND_DOT_PORT);
-    let mut ns = NameServerConfig::new(IpAddr::V4(Ipv4Addr::LOCALHOST), true, Protocol::Tls);
-    ns.port = UNBOUND_DOT_PORT;
-    ns.tls_dns_name = Some("localhost".to_string());
-    ns.tls_config = Some(TlsClientConfig(Arc::new(client_cfg)));
-    ns.tls_dns_name = Some("localhost".to_string());
-    ns.tls_config = Some(TlsClientConfig(Arc::new(client_cfg)));
+    let tls_cfg = TlsClientConfig(Arc::new(client_cfg));
 
     let mut r_cfg = ResolverConfig::new();
-    r_cfg.add_name_server(ns);
+    for ip in [
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+    ] {
+        let mut ns = NameServerConfig::new(ip, true, Protocol::Tls);
+        ns.port = UNBOUND_DOT_PORT;
+        ns.tls_dns_name = Some("localhost".to_string());
+        ns.tls_config = Some(tls_cfg.clone());
+        r_cfg.add_name_server(ns);
+    }
 
     let mut r_opts = ResolverOpts::default();
     r_opts.validate = true;
     r_opts.authentic_data = true;
+    r_opts.ip_strategy = LookupIpStrategy::Ipv4AndIpv6;
 
     let resolver = TokioResolver::builder_with_config(r_cfg, TokioConnectionProvider::default())
         .with_options(r_opts)
