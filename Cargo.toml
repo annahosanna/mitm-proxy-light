@@ -1,18 +1,40 @@
 [package]
 name = "llm-mitm-proxy"
-version = "1.6.0"
+version = "1.6.1"
 edition = "2021"
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "sync", "time"] }
+tokio = { version = "1", features = [
+  "rt-multi-thread",
+  "net",
+  "macros",
+  "sync",
+  "time",
+] }
 hyper = { version = "1", features = ["http1", "http2", "server", "client"] }
-hyper-util = { version = "0.1", features = ["http1", "http2", "server", "server-auto", "client-legacy", "tokio"] }
+hyper-util = { version = "0.1", features = [
+  "http1",
+  "http2",
+  "server",
+  "server-auto",
+  "client-legacy",
+  "tokio",
+] }
 http-body-util = "0.1"
 rustls = { version = "0.23", features = ["ring"] }
 tokio-rustls = "0.26"
 rustls-pemfile = "2"
-hyper-rustls = { version = "0.27", features = ["http1", "http2", "ring", "webpki-roots"] }
-hickory-resolver = { version = "0.24", features = ["dns-over-rustls", "dnssec-ring", "tokio-runtime"] }
+hyper-rustls = { version = "0.27", features = [
+  "http1",
+  "http2",
+  "ring",
+  "webpki-roots",
+] }
+hickory-resolver = { version = "0.25", features = [
+  "tls-ring",
+  "dnssec-ring",
+  "tokio",
+] }
 tower-service = "0.3"
 socket2 = "0.5"
 serde = { version = "1", features = ["derive"] }
