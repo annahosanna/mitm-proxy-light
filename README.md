@@ -44,3 +44,4 @@ The overall architecture is meant to be:
 
 - Lots of testing to see if this idea works
 - A custom build of BusyBox to eliminate more Living Off Of The Land tools.
+- Many of the shell scripts are incomplete or the workflow needs to be reworked. For instance certificate generation and lookup tables can be created on a seperate Seoul VMM, with a shared VFS directory.
