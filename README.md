@@ -45,3 +45,8 @@ The overall architecture is meant to be:
 - Lots of testing to see if this idea works
 - A custom build of BusyBox to eliminate more Living Off Of The Land tools.
 - Many of the shell scripts are incomplete or the workflow needs to be reworked. For instance certificate generation and lookup tables can be created on a seperate Seoul VMM, with a shared VFS directory.
+- More to come on these, but this project does not address:
+  - Attacks which use local offensive agents to leverages API keys to explore internally and attempt lateral movement or privilege escalation.
+  - Zero Trust and OS hardening.
+  - Isolating the rest of the build and development environment.
+  - Honeypots and Tarpits (Traditional or tailored to LLMs).
