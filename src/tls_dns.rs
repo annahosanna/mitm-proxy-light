@@ -72,7 +72,10 @@ pub fn build_dot_dnssec_resolver(dot_cert_path: &str) -> Result<DotDnssecResolve
     client_cfg.alpn_protocols = vec![b"dot".to_vec()];
 
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), UNBOUND_DOT_PORT);
-    let mut ns = NameServerConfig::new(addr, true, Protocol::Tls);
+    let mut ns = NameServerConfig::new(IpAddr::V4(Ipv4Addr::LOCALHOST), true, Protocol::Tls);
+    ns.port = UNBOUND_DOT_PORT;
+    ns.tls_dns_name = Some("localhost".to_string());
+    ns.tls_config = Some(TlsClientConfig(Arc::new(client_cfg)));
     ns.tls_dns_name = Some("localhost".to_string());
     ns.tls_config = Some(TlsClientConfig(Arc::new(client_cfg)));
 
