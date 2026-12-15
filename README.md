@@ -70,12 +70,18 @@ The overall architecture is meant to be:
   - uses your forwarded YubiKey socket to push signed commits exclusively to your GitHub organization.
 - vm-proxy (Layer-7 TLS Inspection):
   - Terminates TLS for outbound requests using an internal CA
-  - injects API/registry credentials from a locked s6-envdir
-  - blocks POST/PUT requests to https://github.com (preventing Hades-style public repo dead-drops) (TO DO)
+  - injects API/registry credentials
+  - blocks POST/PUT requests to selected sites (preventing Hades-style public repo dead-drops) (TO DO)
 - vm-runner (Disposable Execution Sandbox):
   - Receives compiled binaries via one-way tar,
   - runs tests inside an ephemeral tmpfs with zero access to source code or credentials,
   - and is destroyed immediately after execution.
+- vm-vault (Air gapped vault):
+  - Stores credential files shared via VFS
+- vm-browser:
+  - Local heavy VMM hosting a web browser which can be detroyed
+- vm-tarpit (honeypot/tarpit):
+  - LLM tarpit such as Nepenthes or iocaine (although iocane feels over the top)
 - Other functionality (TODO):
   - Rejects any package published within the last 72 hours using a private Nexus or Artifactory repository.
   - A seperate Seoul VMM for pushing packages and watch for cached credentials in:
