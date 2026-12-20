@@ -21,10 +21,9 @@ The features of this proxy are:
   - Act as a bump in the line MITM proxy for selected sights (Like those hosting an llm)
   - Becuase the allow list is small it is practical to pregenerate the certificates for the small number of allowed sites.
   - Runs as an unprivilaged user on high numbered ports. Uses firewall redirects to this proxy on localhost.
-  - Do not place real static API keys on the end user's workstation or as environment variables.
   - Still Work with API keys, like SigV4, that are dynamic
   - Still funtion with OIDC, OAuth2 etc.
-  - Uses canary API keys instead which are replaced in the proxy.
+  - Uses canary API keys instead which are replaced in the proxy, so that real static API keys are not needed on the end user's workstation or as environment variables.
   - Even if a canary API key was exfiltrated it would be useless
   - The canary API key must have a specific value, so that a random value is not substituted with a valid value at the proxy.
   - Strips extra headers.
@@ -69,7 +68,7 @@ The overall architecture is meant to be:
 ### Defect?
 
 - If a piece of software pins a certificate, the certificate returned by the MITM proxy will not work (as with any MITM proxy).
-- Why not a regular proxy using CONNECT? A normal proxy can still filter by hostname, as well as log size for anomaly detection (the software already exists); however, it cannot do header substitution and scrub headers - thus it is not as effective at preventing C2 and exfiltration.
+- Why not a regular proxy using CONNECT? A normal proxy can still filter by hostname, as well as log size for anomaly detection (the software already exists); however, it cannot do header substitution and scrub headers, and proxy DNS - thus this proxy is more effective at preventing C2 and exfiltration.
 
 ### Functionality covered by other software
 
