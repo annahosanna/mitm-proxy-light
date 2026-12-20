@@ -1,8 +1,9 @@
 # A Lightweight MITM Proxy To Prevent Exfiltration
 
-###
+### Status
 
-This is completely experimental work in progress. If it breaks, you get to keep both pieces.
+- This is an idea insipred by the recent securtity incidents.
+- If it breaks, you get to keep both pieces.
 
 ### Inspiration
 
@@ -19,7 +20,7 @@ The features of this proxy are:
   - Deny unencrypted HTTP period.
   - Act as a bump in the line MITM proxy for selected sights (Like those hosting an llm)
   - Becuase the allow list is small it is practical to pregenerate the certificates for the small number of allowed sites.
-  - Runs as an unprivilaged user on high numbered ports. Uses firewall redirects to this proxy on localhost
+  - Runs as an unprivilaged user on high numbered ports. Uses firewall redirects to this proxy on localhost.
   - Do not place real static API keys on the end user's workstation or as environment variables.
   - Still Work with API keys, like SigV4, that are dynamic
   - Still funtion with OIDC, OAuth2 etc.
@@ -28,7 +29,10 @@ The features of this proxy are:
   - The canary API key must have a specific value, so that a random value is not substituted with a valid value at the proxy.
   - Strips extra headers.
   - Do not put a root key for decryption in the proxy process, but rather use leaf certificates.
+- DNS
   - Prevent exfiltration via DNS by intercepting port 53, and 853.
+  - Uses Unbound for DNS sinkhole configuration.
+- General Design
   - Make it difficult to insert arbitrary code into the process. Thus why it is Rust rather than Java or Python.
   - Use Landlock/Seccomp to lock down the process.
 - General sytem configuration
@@ -48,11 +52,9 @@ The features of this proxy are:
 - Silent Connection Drops on Limit Exhaustion (server.rs): When conn_limit.clone().try_acquire_owned() fails or acceptor.accept(stream) times out, the loop simply continues or returns, dropping the TCP socket without logging.
 - Missing HTTP/1.1 & HTTP/2 Connection Timeouts (server.rs)
 - No Graceful Shutdown (main.rs): main.rs awaits JoinHandles in an infinite accept loop without listening for SIGTERM or SIGINT.
-- DNS Resolver Failover & Caching (tls_dns.rs): build_dot_dnssec_resolver adds both 127.0.0.1 and ::1 on port 1853. If Unbound is only listening on IPv4 127.0.0.1 and Hickory queries ::1 first, every lookup will incur a connection refusal delay before falling back.
+- DNS Resolver Failover. If Unbound is only listening on IPv4 127.0.0.1 and Hickory queries ::1 first, every lookup will incur a connection refusal delay before falling back.
 - Adding HTTP Method Filtering
-- StaticSniCertResolver only does exact string matches (HashMap::get)—it does not support wildcard blocks (like *.github.com or *.gitlab.com)
-- DNS Sinkholing in Unbound
--
+- Support wildcard blocks (like *.github.com or *.gitlab.com)
 
 ### Environmment
 
@@ -66,17 +68,17 @@ The overall architecture is meant to be:
 
 ### Defect?
 
-- If a piece of software pins a certificate, the certificate returned by the MITM proxy will not work.
+- If a piece of software pins a certificate, the certificate returned by the MITM proxy will not work (as with any MITM proxy).
+- Why not a regular proxy using CONNECT? A normal proxy can still filter by hostname, as well as log size for anomaly detection (the software already exists); however, it cannot do header substitution and scrub headers - thus it is not as effective at preventing C2 and exfiltration.
 
-### To Do
+### Functionality covered by other software
 
-- More to come on these, but this project does not address:
-  - Attacks which use attempt lateral movement or privilege escalation. That is addressed via the Genode SculptOS network component.
-  - Zero Trust and OS hardening of the developer workstation. Such as Crowdstrike Falcon, MDM, LuLu, BlockBlock. (Assumes developer workstation running MacOS)
-  - This is specific to the Seoul instance hosting the agent. Another Seoul instance with the CICD setup (and proxy) for the build environment.
-  - Honeypots and Tarpits (Traditional or tailored to LLMs). Although you can check out my other projects for tarpits.
+- Attacks which use attempt lateral movement or privilege escalation. That is addressed via the Genode SculptOS network component.
+- Zero Trust and OS hardening of the developer workstation. Such as Crowdstrike Falcon, MDM, LuLu, BlockBlock. (Assumes developer workstation running MacOS)
+- This is specific to the Seoul instance hosting the agent filtering egress from the agent. Add another Seoul instance with the CICD setup (and proxy) for the build environment.
+- Honeypots and Tarpits (Traditional or tailored to LLMs). Although you can check out my other projects for tarpits.
 
-### Overview of other Seoul VMM
+### Overview of other Seoul VMMs
 
 - vm-editor (Air-Gapped Zed Backend):
   - Boots a read-only Alpine rootfs (ro) supervised by s6.
@@ -214,6 +216,7 @@ The overall architecture is meant to be:
       - Local AI & MCP Configs: ~/.claude.json, ~/.cursor/mcp.json, or ~/.config/cline/ files where developers frequently hardcode API keys (ANTHROPIC_API_KEY, GITHUB_TOKEN, database URLs) for Model Context Protocol (MCP) servers.
       - Postman / Insomnia / Bruno: Local workspace JSON/SQLite exports (~/Postman/ or ~/.config/Insomnia/) containing saved Bearer tokens, OAuth client secrets, and environment variables.
       - macOS Keychain & Windows DPAPI: On macOS, security find-generic-password can read items whose ACLs allow all applications; on Windows, any process running as the user can decrypt DPAPI blobs (used by Chrome, Edge, and PowerShell Export-Clixml credentials).
+    - Java certificate store with default password.
   - Workstation discovery for lateral movement:
     - For IPv6 `dns-sd -B _services._dns-sd._udp` `ip -6 neigh show` `ping6 -c 3 ff02::1%eth0`
     - Generally nmap
