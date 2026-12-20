@@ -63,6 +63,17 @@ fn default_auth_mode() -> AuthMode {
     AuthMode::Inject
 }
 
+fn default_true() -> bool {
+    true
+}
+
+pub fn is_blocked_domain(host: &str, blocked: &[String]) -> bool {
+    blocked.iter().any(|pat| match pat.strip_prefix("*.") {
+        Some(base) => host == base || host.ends_with(&format!(".{base}")),
+        None => host == pat,
+    })
+}
+
 #[derive(Deserialize)]
 pub struct ListenConfig {
     pub interface: String,
@@ -73,8 +84,16 @@ pub struct ListenConfig {
 struct ConfigFile {
     #[serde(default)]
     limits: LimitsConfig,
+    #[serde(default)]
+    blocked_domains: Vec<String>,
     listen: Vec<ListenConfig>,
     provider: Vec<ProviderConfig>,
+}
+
+struct ProviderEntry {
+    #[serde(default = "default_true")]
+    require_auth_header: bool,
+    // retain existing host, auth mode, canary/inject options, paths, and extra headers
 }
 
 #[derive(Deserialize)]
@@ -82,6 +101,8 @@ struct ProviderConfig {
     host: String,
     #[serde(default = "default_auth_mode")]
     auth_mode: AuthMode,
+    #[serde(default = "default_true")]
+    require_auth_header: bool,
     canary_header: Option<String>,
     canary_token: Option<String>,
     inject_header: Option<String>,
@@ -93,6 +114,7 @@ struct ProviderConfig {
 
 pub struct ProviderRule {
     pub auth_mode: AuthMode,
+    pub require_auth_header: bool,
     pub canary_header: Option<String>,
     pub canary_token: Option<Zeroizing<String>>,
     pub inject_header: Option<HeaderName>,
@@ -125,6 +147,15 @@ pub fn load_config_and_certs(
     let mut rules = HashMap::new();
     let mut certs = HashMap::new();
 
+    // Maybe goes here
+    let mut denied = Vec::new();
+    for entry in &cfg.parsed.blocked_domains {
+        let norm = entry.trim().to_ascii_lowercase();
+        let base = norm.strip_prefix("*.").unwrap_or(&norm);
+        extract_validated_hostname(base).ok_or("bad blocked domain")?;
+        denied.push(norm);
+    }
+    // End
     for p in parsed.provider {
         let host = extract_validated_hostname(&p.host)
             .ok_or_else(|| format!("Invalid provider host: {}", p.host))?
@@ -177,6 +208,7 @@ pub fn load_config_and_certs(
             host,
             ProviderRule {
                 auth_mode: p.auth_mode,
+                require_auth_header: p.require_auth_header,
                 canary_header,
                 canary_token,
                 inject_header,
@@ -188,4 +220,42 @@ pub fn load_config_and_certs(
     }
 
     Ok((parsed.limits, parsed.listen, rules, certs))
+}
+
+// pub fn host_in_denylist(target: &str, patterns: &[String]) -> bool {
+//     patterns.iter().any(|entry| match entry.strip_prefix("*.") {
+//         Some(base) => target == base || target.ends_with(&format!(".{base}")),
+//         None => target == entry,
+//     })
+// }
+// pub fn domain_denied(target: &str, patterns: &[String]) -> bool {
+//     patterns.iter().any(|pat| match pat.strip_prefix("*.") {
+//         Some(base) => target == base || target.ends_with(&format!(".{base}")),
+//         None => target == pat,
+//     })
+// }
+fn check_denylist(target: &str, patterns: &[String]) -> bool {
+    patterns.iter().any(|entry| match entry.strip_prefix("*.") {
+        Some(base) => target == base || target.ends_with(&format!(".{base}")),
+        None => target == entry,
+    })
+}
+pub fn is_denied_host(host: &str, patterns: &[String]) -> bool {
+    patterns.iter().any(|p| match p.strip_prefix("*.") {
+        Some(root) => host == root || host.ends_with(&format!(".{root}")),
+        None => host == p,
+    })
+}
+
+fn default_true() -> bool {
+    true
+}
+
+pub fn is_blocked_domain(host: &str, blocked: &[String]) -> bool {
+    blocked
+        .iter()
+        .any(|pattern| match pattern.strip_prefix("*.") {
+            Some(base) => host == base || host.ends_with(&format!(".{base}")),
+            None => host == pattern,
+        })
 }

@@ -1,0 +1,15 @@
+blocked_domains = [
+    "github.com",
+    "*.github.com",
+    "*.githubusercontent.com",
+    "gitlab.com",
+    "*.gitlab.com",
+    "codeberg.org",
+    "*.codeberg.org",
+]
+
+[[provider]]
+host = "auth.example.internal"
+auth_mode = "passthrough"
+require_auth_header = false
+allowed_paths = ["/.well-known/*", "/oauth/*", "/token", "/jwks*"]

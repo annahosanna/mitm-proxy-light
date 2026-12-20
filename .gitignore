@@ -92,3 +92,6 @@ Temporary Items
 .direnv/
 .envrc
 
+changes.txt
+links.txt
+to-fix.txt

@@ -1,4 +1,9 @@
-use crate::{config::BoxError, policy::extract_validated_hostname, sandbox::UNBOUND_DOT_PORT};
+use crate::{
+    config::{is_blocked_domain, BoxError},
+    policy::extract_validated_hostname,
+    sandbox::UNBOUND_DOT_PORT,
+};
+
 use hickory_resolver::{
     config::{LookupIpStrategy, NameServerConfig, ResolverConfig, ResolverOpts, TlsClientConfig},
     name_server::TokioConnectionProvider,
@@ -94,4 +99,32 @@ pub fn build_dot_dnssec_resolver(dot_cert_path: &str) -> Result<DotDnssecResolve
         .build()?;
 
     Ok(DotDnssecResolver(resolver))
+}
+
+#[derive(Debug)]
+pub struct StaticSniCertResolver {
+    pub certs: HashMap<String, Arc<CertifiedKey>>,
+    pub blocked: Arc<Vec<String>>,
+}
+
+impl ResolvesServerCert for StaticSniCertResolver {
+    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let sni = client_hello.server_name()?.to_ascii_lowercase();
+        let valid = extract_validated_hostname(&sni)?;
+        if is_blocked_domain(valid, &self.blocked) {
+            return None;
+        }
+        self.certs.get(valid).cloned()
+    }
+}
+
+impl ResolvesServerCert for StaticSniCertResolver {
+    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let sni = client_hello.server_name()?.to_ascii_lowercase();
+        let valid = extract_validated_hostname(&sni)?;
+        if is_blocked_domain(valid, &self.blocked) {
+            return None;
+        }
+        self.certs.get(valid).cloned()
+    }
 }
