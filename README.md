@@ -69,33 +69,37 @@ The overall architecture is meant to be:
 
 - Refuse compressed (gzip) data. That way I do not need to worry about a larger TCB, or memory issues it might cause
 - Validate content to remove invisible unicode characters. Add this as a configuration option to specific sites. (Again a full on json parser would increase TCB)
-- Add jitter to prevent exfiltration by inter packet delay
+- Add jitter to prevent exfiltration by inter packet delay, or send on constant wall clock modulas
 - Method allow/deny
 - Path filtering (allowed paths, should parameters be passed in a URL, character normalization, strip invalid character). Potentially : multiple method:content type:path tuples to specifically limit access.
 - Byte rate limit per canary
-- Normalise characters in headers to prevent exfiltration.
-- Prevent long lived idle requests, potentially for C2.
+- Byte limit for a single request.
+- Normalise characters in headers, case etc. to prevent exfiltration.
+- Prevent long lived idle requests, potentially for C2. Keep-Alive / Idle Short bursts; drops after idle timeout (15–60s). VS.Held open for hours/days via TCP keep-alives or HTTP/2 PINGs; SSE / Streaming Bound to web apps; predictable media/API payloads. VS. long periods of silence punctuated by small command bursts; HTTP Framing Standard SETTINGS, flow control, and clean END_STREAM VS. Missing WINDOW_UPDATE, rhythmic 1-byte chunks, or PING abuse.
 
 ### Things To Maybe add
 
 - Raw byte count logging (for anomaly detection).
 - Reconstruct headers to a constant order to prevent data exfiltration by headers (Ordered header allow list).
-- Detect poison canary or other policy violations and block source (not by modifying firewall rules) Potentially this could mean disabling the VMM network stack via out of band signalling.
+- Detect poison canary or other policy violations and block source (not by modifying firewall rules) Potentially this could mean disabling the VMM network stack via out of band signalling. Canaries created via a cron job on an end user workstation that is a hash of a canary seed and moduls a time window T+1 to T-1.
 - Put Honeypots/Tarpits on VMM virtual network segment to detect lateral movment attempts. Use out of band signalling to disable VMM network stack.
 - Chained event log (each entry contains its own hash and a hash of the previous entry), which includes basic connection information.
-- One process per connection.
+- One process per connection; or - seperate processes for decryption, apply filtering (and whatnot), and re-encryption. This allows landlock to be applied seperately to each. And finally a forth process that reads key or configuration information from the vm-vault. That enables another process to request information for a specific destination host, without exposing the entire configuration file.
 - Ingress text normalization.
+- Streaming JSON structural scanner/validator (which counts `{`/`}` and `[`/`]`) without parsing json
+- Check that first few bytes for content-type look correct.
 
 ### Things NOT To Add
 
 - Token counting and billing (Other proxies already do this)
 - Decompression expands the TCB as well as uses an unknown amount of memory.
-- JSON parser. While it could be useful for normalization (removing white space and validating structure), its complexity increase risk to much.
-- Reverse SSH socket to yubikey for touch autorization of data through proxy.
+- JSON parser. While it could be useful for normalization (removing white space), its complexity increase risk to much.
+- Reverse SSH socket to yubikey for touch autorization of data through proxy; or AFK detection, wherein nothing should be being sent if user is AFK.
 - TLS stack fingerprinting - by re-encrypting this already acts like a data diode.
-- A seperate process that communicates the configuration and secrets via IPC. (With secrets stored on the vm-vault - although since the confirguation is read via IPC, it has to be in memory anyway. It would be convient for saving the configuration externally.)
 - DLP (Detect private IPs, propriatry, or confidental information leaving in a payload). There is software for DLP already.
-- Igress poinson response detection. (This is an egress proxy and parsing and figuring out what represents poison is beyond the scope of this proxy)
+- Igress poison response detection. (This is an egress proxy and parsing and figuring out what represents poison is beyond the scope of this proxy)
+- Normally data to an LLM is repeated. Detect patterns of not repeated data.
+- Chaining exfiltation. The detection complexity seems too high. This is when data is recived from one source, and relayed to an LLM with instructions to send the data somewhere else.
 
 ### Defect?
 
@@ -210,6 +214,8 @@ The overall architecture is meant to be:
       - Databases & Auth:
         - DATABASE_URL, POSTGRES_PASSWORD, REDIS_URL, STRIPE_SECRET_KEY, JWT_SECRET, SECRET_KEY
     - Environment variables stored in another proccess: `tr '\0' '\n' < /proc/<PID>/environ`
+    - Ptrace process memory `/prod/<PID>/mem`
+    - Read dirty file descriptors above stderr
     - Local .env Files & Shell History:
       - .env files across your ~/projects or ~/dev folders
       - ~/.bash_history or ~/.zsh_history (if tokens were ever pasted into a command).
