@@ -65,6 +65,38 @@ The overall architecture is meant to be:
 - A yubikey or secure enclave is used to store the ssh private key (touch required).
 - The IDE is assumed to be Zed.
 
+### Things To Add
+
+- Refuse compressed (gzip) data. That way I do not need to worry about a larger TCB, or memory issues it might cause
+- Validate content to remove invisible unicode characters. Add this as a configuration option to specific sites. (Again a full on json parser would increase TCB)
+- Add jitter to prevent exfiltration by inter packet delay
+- Method allow/deny
+- Path filtering (allowed paths, should parameters be passed in a URL, character normalization, strip invalid character). Potentially : multiple method:content type:path tuples to specifically limit access.
+- Byte rate limit per canary
+- Normalise characters in headers to prevent exfiltration.
+- Prevent long lived idle requests, potentially for C2.
+
+### Things To Maybe add
+
+- Raw byte count logging (for anomaly detection).
+- Reconstruct headers to a constant order to prevent data exfiltration by headers (Ordered header allow list).
+- Detect poison canary or other policy violations and block source (not by modifying firewall rules) Potentially this could mean disabling the VMM network stack via out of band signalling.
+- Put Honeypots/Tarpits on VMM virtual network segment to detect lateral movment attempts. Use out of band signalling to disable VMM network stack.
+- Chained event log (each entry contains its own hash and a hash of the previous entry), which includes basic connection information.
+- One process per connection.
+- Ingress text normalization.
+
+### Things NOT To Add
+
+- Token counting and billing (Other proxies already do this)
+- Decompression expands the TCB as well as uses an unknown amount of memory.
+- JSON parser. While it could be useful for normalization (removing white space and validating structure), its complexity increase risk to much.
+- Reverse SSH socket to yubikey for touch autorization of data through proxy.
+- TLS stack fingerprinting - by re-encrypting this already acts like a data diode.
+- A seperate process that communicates the configuration and secrets via IPC. (With secrets stored on the vm-vault - although since the confirguation is read via IPC, it has to be in memory anyway. It would be convient for saving the configuration externally.)
+- DLP (Detect private IPs, propriatry, or confidental information leaving in a payload). There is software for DLP already.
+- Igress poinson response detection. (This is an egress proxy and parsing and figuring out what represents poison is beyond the scope of this proxy)
+
 ### Defect?
 
 - If a piece of software pins a certificate, the certificate returned by the MITM proxy will not work (as with any MITM proxy).
