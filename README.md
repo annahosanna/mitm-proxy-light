@@ -76,6 +76,11 @@ The overall architecture is meant to be:
 - Byte limit for a single request.
 - Normalise characters in headers, case etc. to prevent exfiltration.
 - Prevent long lived idle requests, potentially for C2. Keep-Alive / Idle Short bursts; drops after idle timeout (15–60s). VS.Held open for hours/days via TCP keep-alives or HTTP/2 PINGs; SSE / Streaming Bound to web apps; predictable media/API payloads. VS. long periods of silence punctuated by small command bursts; HTTP Framing Standard SETTINGS, flow control, and clean END_STREAM VS. Missing WINDOW_UPDATE, rhythmic 1-byte chunks, or PING abuse.
+- Explicit TLS ALPN Enforcement: Force ALPN negotiation strictly to http/1.1 or h2
+- Reject unknown protocols or raw TCP upgrades (Connection: Upgrade, WebSockets) to prevent tunnel smuggling over allowed ports.
+- Block hard coded IP as hostname
+- Outbound Request-Response Correlation (Anti-Tunneling): Enforce a strict 1:1 request-to-response state machine per stream
+- Block unsolicited server-pushed frames (PUSH_PROMISE in HTTP/2) or unexpected asynchronous downstream payloads.
 
 ### Things To Maybe add
 
@@ -100,6 +105,7 @@ The overall architecture is meant to be:
 - Igress poison response detection. (This is an egress proxy and parsing and figuring out what represents poison is beyond the scope of this proxy)
 - Normally data to an LLM is repeated. Detect patterns of not repeated data.
 - Chaining exfiltation. The detection complexity seems too high. This is when data is recived from one source, and relayed to an LLM with instructions to send the data somewhere else.
+- Canary and whatever else are likely base64 encoded, so it would not be easy to search for exfiltration of it.
 
 ### Defect?
 
@@ -151,7 +157,8 @@ The overall architecture is meant to be:
   - Script to scan for credentials in (TODO: Break down how each proxy and VMMs protect these):
     - Git Credential Helpers:
       - ~/.git-credentials (plaintext tokens)
-      - ~/.config/git/credentials.
+      - ~/.config/git/credentials
+      - ~/.git/config files often contain embedded personal access tokens directly inside url = https://oauth2:<token>@github.com/
     - GitHub CLI (gh):
       - ~/.config/gh/hosts.yml (stores OAuth tokens in plaintext unless configured to use the OS keyring).
     - GitLab CLI (glab):
@@ -184,6 +191,14 @@ The overall architecture is meant to be:
       - ~/.kube/config (cluster certificates and bearer tokens)
     - Terraform:
       - ~/.terraform.d/credentials.tfrc.json.
+      -     • Go: go env / ~/.config/go/env (GOPRIVATE, GONOSUMDB, or custom NETRC paths).
+      - PHP / Composer: ~/.composer/auth.json or ~/.config/composer/auth.json.
+      - Ruby: ~/.gem/credentials and ~/.bundle/config.
+      - Helm / OCI: ~/.config/helm/registry/config.json.
+    - System & Hardware Auth:
+      - Kerberos Tickets: /tmp/krb5cc_* or keyring-backed credential caches (klist).
+      - Age / SOPS / WireGuard: ~/.config/sops/age/keys.txt and /etc/wireguard/_.conf (PrivateKey).
+      - Tailscale / Cloudflared: /var/lib/tailscale/tailscaled.state and ~/.cloudflared/_.json.
     - Environment Variables:
       - GitHub:
         - GITHUB_TOKEN, GH_TOKEN, GITHUB_PAT, GITHUB_ACTOR, ACTIONS_ID_TOKEN_REQUEST_TOKEN, ACTIONS_RUNTIME_TOKEN
@@ -214,7 +229,7 @@ The overall architecture is meant to be:
       - Databases & Auth:
         - DATABASE_URL, POSTGRES_PASSWORD, REDIS_URL, STRIPE_SECRET_KEY, JWT_SECRET, SECRET_KEY
     - Environment variables stored in another proccess: `tr '\0' '\n' < /proc/<PID>/environ`
-    - Ptrace process memory `/prod/<PID>/mem`
+    - Ptrace process memory `/proc/<PID>/mem`
     - Read dirty file descriptors above stderr
     - Local .env Files & Shell History:
       - .env files across your ~/projects or ~/dev folders
