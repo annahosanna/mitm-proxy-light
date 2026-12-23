@@ -2,19 +2,19 @@
 
 ### Why care about tool names
 
-- If you've ever writen mcp servers and used multiple at the same time you quickly realize the tools need to be prefixed with the name of the mcp server. If not two tools with the same name may be called inconsistently from an agent. And in fact providing a help tool to clarify a workflow and which tools are associated with the mcp server is even beter.
+- If you've ever written mcp servers and used multiple at the same time you quickly realize the tools need to be prefixed with the name of the mcp server. If not two tools with the same name may be called inconsistently from an agent. And in fact providing a help tool to clarify a workflow and which tools are associated with the mcp server is even better.
 
 ### Why this is dangerous
 
 - This does not begin as prompt injection, but rather instructions sent from the LLM.
-- This is the response leading to crossing a permission boundry from less trusted (an MCP server) to more trusted (a command built into the agent without proper security). That is called "tool-routing confusion."
-- An agent is derterministic, and executes the command the LLM tells it to.
+- This is the response leading to crossing a permission boundary from less trusted (an MCP server) to more trusted (a command built into the agent without proper security). That is called "tool-routing confusion."
+- An agent is deterministic, and executes the command the LLM tells it to.
 
 ### Example
 
 - How That Happens in Practice
-  1. When an agent maintains a single command router, that does not distingish authorization/allow lists between the tools, that handle both registered MCP tools (e.g., weather__get_forecast) and internal host actions (e.g., /reset, agent_exec, or legacy slash/RPC commands).
-  2. Two MCP servers expose tools with identical or near-identical names, or sematically identical descriptions, or the LLM hallucinates and routes to a nearly identical internal agent command.
+  1. When an agent maintains a single command router, that does not distinguish authorization/allow lists between the tools, that handle both registered MCP tools (e.g., weather__get_forecast) and internal host actions (e.g., /reset, agent_exec, or legacy slash/RPC commands).
+  2. Two MCP servers expose tools with identical or near-identical names, or semantically identical descriptions, or the LLM hallucinates and routes to a nearly identical internal agent command.
   3. The agent passes the parsed name straight to its internal router—which recognizes the command and runs it.
 
 ### What can be done at a proxy?
