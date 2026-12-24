@@ -10,6 +10,10 @@
 This was originally inspired by OpenBSD pf, OpenBSD proxies, unveil()/pledge(), and privilage seperation - however Seoul does not support ACPI sufficently to boot OpenBSD and thus the project was moved to Alpine.
 To keep the TCB small, s6 is used for the init system.
 
+### Why is it special
+
+There are already proxies out there such a as general purpose MITM proxies, as well as LLM targetted proxies (such as counting token use); however, this MITM proxy serves a different role in that is specialises in anti-exfiltration and C2 containment for isolated VMs, and is granularly targeted at per developer VMs. Since there are already good solutions for the other functionality - this tries to avoid reinventing it.
+
 ### Purpose
 
 There have been many supply chain attacks recently wherein trusted software would download poisoned updates.
