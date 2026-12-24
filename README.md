@@ -12,7 +12,7 @@ To keep the TCB small, s6 is used for the init system.
 
 ### Why is it special
 
-There are already proxies out there such a as general purpose MITM proxies, as well as LLM targetted proxies (such as counting token use); however, this MITM proxy serves a different role in that is specialises in anti-exfiltration and C2 containment for isolated VMs, and is granularly targeted at per developer VMs. Since there are already good solutions for the other functionality - this tries to avoid reinventing it.
+There are already proxies out there such a as general purpose MITM proxies, as well as LLM targetted proxies (such as counting token use); however, this MITM proxy serves a different role in that is specialises in anti-exfiltration and C2 containment for isolated VMs, and is granularly targeted at per developer VMs. Since there are already good solutions for the other functionality - this tries to avoid reinventing them.
 
 ### Purpose
 
@@ -167,7 +167,7 @@ The overall architecture is meant to be:
 - Token counting and billing (Other proxies already do this)
 - Decompression expands the TCB as well as uses an unknown amount of memory.
 - JSON parser. While it could be useful for normalization (removing white space), its complexity increase risk to much.
-- JSON secret exfiltration discovery, and normalization (other proxies exist for this). Parsing JSON would also be neccessary to detect poison canary and perform JSON normalization.
+- JSON secret exfiltration discovery, and normalization (other proxies exist for this). Parsing JSON would also be neccessary to detect poison canary and perform JSON normalization. (actually poision cannaries or sensitive strings may be possible to be found with a regex without parsing json - but I'll think on that another day)
 - Reverse SSH socket to yubikey for touch autorization of data through proxy; or AFK detection, wherein nothing should be being sent if user is AFK.
 - TLS stack fingerprinting - by re-encrypting this already acts like a data diode.
 - DLP (Detect private IPs, propriatry, or confidental information leaving in a payload). There is software for DLP already.
