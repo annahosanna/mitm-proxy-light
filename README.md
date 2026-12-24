@@ -65,47 +65,112 @@ The overall architecture is meant to be:
 - A yubikey or secure enclave is used to store the ssh private key (touch required).
 - The IDE is assumed to be Zed.
 
-### Things To Add
+### Things To Add (Many more ideas and these do not even deal with the body)
 
-- Refuse compressed (gzip) data. That way I do not need to worry about a larger TCB, or memory issues it might cause
-- Validate content to remove invisible unicode characters. Add this as a configuration option to specific sites. (Again a full on json parser would increase TCB)
-- Add jitter to prevent exfiltration by inter packet delay, or send on constant wall clock modulas
+- Refuse compressed (gzip) data. That way I do not need to worry about a larger TCB, or memory issues it mimight cause
+- Validate content to remove invisible unicode characters. Add this as a configuration option to specific sites. This deals with headers not content.
+- Add jitter to prevent exfiltration by inter packet delay, or send on constant wall clock modulas - but not just for certificate negotiation, rather every sse communication.
 - Method allow/deny
-- Path filtering (allowed paths, should parameters be passed in a URL, character normalization, strip invalid character). Potentially : multiple method:content type:path tuples to specifically limit access.
+- Path filtering (allowed paths, should parameters be passed in a URL, character normalization, strip invalid character). Potentially : multiple `method:content type:path` tuples to specifically limit access.
 - Byte rate limit per canary
-- Byte limit for a single request.
+- Byte limit for a single request (max and min).
 - Normalise characters in headers, case etc. to prevent exfiltration.
 - Prevent long lived idle requests, potentially for C2. Keep-Alive / Idle Short bursts; drops after idle timeout (15–60s). VS.Held open for hours/days via TCP keep-alives or HTTP/2 PINGs; SSE / Streaming Bound to web apps; predictable media/API payloads. VS. long periods of silence punctuated by small command bursts; HTTP Framing Standard SETTINGS, flow control, and clean END_STREAM VS. Missing WINDOW_UPDATE, rhythmic 1-byte chunks, or PING abuse.
 - Explicit TLS ALPN Enforcement: Force ALPN negotiation strictly to http/1.1 or h2
 - Reject unknown protocols or raw TCP upgrades (Connection: Upgrade, WebSockets) to prevent tunnel smuggling over allowed ports.
 - Block hard coded IP as hostname
-- Outbound Request-Response Correlation (Anti-Tunneling): Enforce a strict 1:1 request-to-response state machine per stream
+- Outbound Request-Response Correlation (Anti-Tunneling): Enforce a strict 1:1 request-to-response state machine per stream (if you have multiple programs to send and receive how to you keep them straight)
 - Block unsolicited server-pushed frames (PUSH_PROMISE in HTTP/2) or unexpected asynchronous downstream payloads.
+- Egress Domain & MIME-Type Allowlisting
+- Ignore old resume streams using Last-Event-ID headers
+- Filter content type, like not application/grpc
+- Restrict cypher suites
+- Check that the SNI matches A/AAAA record
+- sse is allowed to select sites
+- sse X-Accel-Buffering: no, while buffering only up to the \n\n boundary per frame.
+- Raw byte count logging (for anomaly detection).
+- Reconstruct headers to a constant order to prevent data exfiltration by headers (Ordered header allow list).
+- Chained event log (each entry contains its own hash and a hash of the previous entry), which includes basic connection information.
+- One process per connection; or - seperate processes for decryption, apply filtering (and whatnot), and re-encryption. This allows landlock to be applied seperately to each. And finally a forth process that reads key or configuration information from the vm-vault. That enables another process to request information for a specific destination host, without exposing the entire configuration file.
+- Transfer-Encoding vs. Content-Length Rejection: Explicitly reject any request containing both headers, multiple Content-Length headers, or obfuscated Transfer-Encoding variants (chunked, identity, whitespace before colon) to prevent request smuggling.
+- HTTP/2 (CVE-2023-44487 / Rapid Reset): Cap concurrent active streams per connection (SETTINGS_MAX_CONCURRENT_STREAMS), cap RST_STREAM rate per second, and limit empty DATA frames and SETTINGS updates to prevent resource exhaustion and covert signaling via frame-flooding.
+- HTTP/2 :authority vs. Host Header Mismatch: Enforce exact byte-for-byte equality between the HTTP/2 :authority pseudo-header, the HTTP/1.1 Host header (if present), and the verified TLS SNI. Reject requests with userinfo (user@host) in :authority.
+- HTTP Trailers Stripping/Rejection: Reject or strip TE: trailers and trailing headers (Trailer:) on both HTTP/1.1 chunked transfers and HTTP/2 streams, as attackers frequently smuggle metadata or bypass header allowlists in trailers.
+- Strict DNS-to-Socket Pinning (Anti-DNS Rebinding): Do not re-resolve the hostname when opening the upstream TCP connection. The exact IP address validated against your SNI/A/AAAA check must be passed directly to the outbound connect() call.
+- Bogon / Private / Loopback / Link-Local IP Blocking: Block upstream connections to RFC 1918 (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), loopback (127.0.0.0/8, ::1), link-local (169.254.0.0/16, fe80::/10), and cloud metadata endpoints even if an external DNS record resolves to them.
+- HTTP Redirect (301/302/307/308) Policy: Decide whether the proxy strips Location headers pointing to non-allowlisted domains or re-validates redirects. Never allow the proxy itself to follow redirects automatically without re-running SNI/IP/domain policy checks. (The proxy should send the response back to the client rather than making the choice on behalf of the client)
+- TLS Session Resumption / 0-RTT (Early Data) Disablement: Disable TLS 1.3 0-RTT (early_data) to prevent replay attacks, and disable session tickets across different destination SNIs so a session cannot be resumed against an unverified host.
+- Client Certificate / mTLS Strip: Ensure downstream client certificates aren't unexpectedly forwarded, and strip inbound Proxy-Authorization or downstream auth headers before injecting the real credential from the vm-vault process.
+- TCP Half-Close (FIN) & RST Propagation: Enforce deterministic teardown. If one side sends FIN (half-close), apply a strict short timer (e.g., 2–5 seconds) for the other side to finish draining before forcing a hard RST, preventing zombie half-open C2 channels.
+- SSE Heartbeat / Comment (:) Frame Filtering & Rate Limiting: SSE allows comment lines starting with : (keep-alives). Attackers use variable-length comments or irregular comment intervals as a covert downstream C2 channel. Enforce a max byte length on : lines and drop streams with anomalous comment frequency.
+- SSE retry: Field Clamping: Strip or clamp the server-sent retry: <ms> directive so a compromised upstream cannot force the client into rapid reconnection polling (C2 beaconing) or suppress reconnection indefinitely.
+- Minimum Throughput / Slowloris Floor: Alongside idle timeouts, enforce a minimum bytes-per-second floor during active request/response body transmission so a client cannot trickle 1 byte every 14 seconds to bypass a 15-second idle timeout.
+- Strict IPC Message Framing & FD Passing (SCM_RIGHTS): In your 4-process split (TLS decrypt → filter → TLS encrypt + vm-vault broker), use fixed-size binary IPC headers over Unix domain sockets (SOCK_SEQPACKET) with SCM_RIGHTS file-descriptor passing rather than serialization formats (like JSON/XML) to keep the IPC parser tiny and immune to memory exhaustion. (Maybe less proccesses would be better)
+- Zeroized Shared Memory / mlock for Vault Lookups: When the filter/encrypt process requests host credentials from the vm-vault process, pass secrets over an anonymous pipe or memfd locked in RAM (mlock), zeroize buffers immediately after header injection, and apply Landlock + Seccomp (pledge/unveil style) so the decryption process has zero access to the vault socket.
+- Out-of-Band Canary Leak Tripwire & Kill Switch: If a canary token appears in an unauthorized header, path, or SNI—or if the vm-vault receives a lookup for a non-allowlisted host—trigger an immediate fail-closed action (e.g., severing the VMM network interface or revoking the canary in the vault) in addition to writing to the hash-chained log.
+- HTTP 100 Continue & 1xx Informational Responses: Attackers can use multiple 103 Early Hints or unsolicited 100 Continue responses to smuggle downstream metadata or stall state machines before the final status code arrives. Cap 1xx responses (e.g., max 1 100 Continue only when Expect: 100-continue was sent; strip/reject 103 Early Hints).
+- HTTP Range & Content-Range Abuse: Block or strictly bound Range / If-Range headers. Partial byte-range requests allow a client to exfiltrate data via requested byte offsets (Range: bytes=65-65 = 'A') without ever triggering payload inspection or high byte-rate limits.
+- CONNECT Method Hard Block: Explicitly deny HTTP CONNECT at the parser entry point (before method allowlists are even evaluated) so the proxy can never be tricked into acting as an open TCP tunnel.
+- URL Path Traversal & Double-Encoding: Beyond character normalization, explicitly reject %2e / .., %2f / /, %5c / \, and null bytes (%00) in raw request targets before decoding, rather than normalizing them away, to prevent path-based ACL bypasses between your filter and the upstream server.
+- HTTP Cache-Control / Conditional Headers: Strip or ignore ETag, If-None-Match, and If-Modified-Since if you want to prevent an upstream server from tagging clients via unique ETag identifiers across sessions (covert tracking/signaling).
+- Packet & Frame Padding (Length Normalization): Even with jitter/wall-clock modulus timing, packet sizes leak information (e.g., command length or token size). Pad outbound HTTP/2 DATA frames (using native HTTP/2 PADDING flags) or SSE frames (using fixed-length : comment padding) to fixed bucket sizes (e.g., 256B, 1024B, 4096B) for high-sensitivity routes.
+- Deterministic TCP TCP_NODELAY & Corking (TCP_CORK / MSG_MORE): Disable Nagle's algorithm (TCP_NODELAY) and explicitly flush on your wall-clock modulus boundaries. Otherwise, the OS kernel's TCP stack will coalesce or delay segments unpredictably, re-introducing timing variance that leaks internal processing latency.
+- Upstream Error Normalization (Oracle Prevention): Never forward raw upstream TLS alerts, DNS failure codes, or proxy-generated 502/504 error bodies with distinct lengths or timings back to the isolated workload. Normalize all proxy-level rejections into a single constant-size 502 Bad Gateway response with identical headers and timing.
+- Strict Certificate Validation & Pinning on Upstream: Since you are terminating TLS, enforce strict X.509 validation on the upstream server: reject SHA-1, require EKU: serverAuth, check BasicConstraints (CA:FALSE on leaf), enforce short certificate lifetimes, and optionally pin the expected Root/Intermediate CA SPKI hash per allowlisted domain in your vm-vault config.
+- Leaf Minting Serial Number & Validity Clamping: When your proxy mints synthetic leaf certificates for the local workload, use cryptographically random 128-bit serial numbers (never sequential counters, which leak connection counts) and clamp validity windows to short durations (e.g., ±1 hour around current time) with no SubjectAlternativeName wildcards.
+- TLS Grease & Extension Stripping: Strip unknown TLS extensions and GREASE values during handshake translation so a compromised client cannot covertly signal data to an upstream server inside TLS ClientHello extension payloads or padding.
+- Monotonic Clock Enforcement (CLOCK_MONOTONIC / CLOCK_BOOTTIME): Use a monotonic clock—never CLOCK_REALTIME—for all timeouts, rate-limit windows, and wall-clock modulus scheduling so NTP adjustments or VMM clock skew cannot stall timeouts or corrupt rate limits.
+- File Descriptor & Memory Hard Limits (setrlimit / RLIMIT_NOFILE / RLIMIT_AS): In your 4-process model, tightly cap RLIMIT_AS (virtual address space), RLIMIT_DATA, and RLIMIT_NOFILE per worker process, and set RLIMIT_CORE = 0 (PR_SET_DUMPABLE = 0) so a crashed worker never dumps decrypted memory or canary/vault secrets to disk.
+- Log Chaining Anchor & Rate/Disk Exhaustion Protection:
+- Sign or anchor the chain head (or periodically seal every N log entries with an HMAC key held only by the vm-vault or an append-only VMM console) so an attacker who compromises the logger cannot rewrite the entire hash chain from genesis.
+- Enforce a ring-buffer or fail-closed policy when the log sink blocks/fills—if the audit log
+- TCP Urgent Data (MSG_OOB / URG Pointer): Drop or reject packets with the TCP URG flag set (SO_OOBINLINE disabled + explicit check). Out-of-band urgent bytes are handled inconsistently across OS network stacks and can be used to desynchronize stream framing or covertly signal 1-byte triggers.
+- TCP SO_LINGER = 0 on Policy Violations: When terminating a connection due to a security or framing violation, set SO_LINGER with l_onoff = 1, l_linger = 0 before close() so the kernel sends an immediate TCP RST instead of a graceful FIN handshake, preventing the client from draining buffered data or stalling sockets in FIN_WAIT_2.
+- IPv4-Mapped IPv6 Addresses (::ffff:0:0/96): Explicitly normalize or block IPv4-mapped IPv6 addresses during destination validation. Otherwise, an attacker can bypass IPv4 bogon/loopback blocklists (127.0.0.1 or 169.254.169.254) by passing ::ffff:127.0.0.1 or ::ffff:169.254.169.254 to an IPv6-capable socket.
+- Socket Buffer Clamping (SO_SNDBUF / SO_RCVBUF): Explicitly clamp kernel send and receive buffer sizes to small, fixed values (e.g., 16KB–32KB) rather than letting Linux auto-tune them up to several megabytes. Huge kernel buffers allow a malicious client to queue megabytes of uninspected data in kernel memory before your rate limiter or byte cap triggers.
+- WINDOW_UPDATE Manipulation (Window Starvation / Covert Signaling): In HTTP/2, a client can send thousands of tiny WINDOW_UPDATE increments (e.g., +1 byte at a time) to stall upstream delivery or modulate bandwidth as a covert channel. Enforce a minimum WINDOW_UPDATE increment threshold (e.g., ≥ 4096 bytes) and cap total WINDOW_UPDATE frames per stream.
+- HTTP/2 PRIORITY Frame & Dependency Tree Bombing: Ignore or reject HTTP/2 PRIORITY frames (deprecated in RFC 9113) and HEADERS priority flags. Malicious clients use deep priority dependency trees to trigger CPU exhaustion (CVE-2019-9513) or encode covert bits in stream weight/dependency IDs.
+- Pseudo-Header Ordering & Duplication: Strictly enforce RFC 9113 pseudo-header rules: :method, :scheme, :authority, and :path must appear before all regular headers, appear at most once, and :scheme must strictly equal https.
+- Trailing Dot FQDN Normalization (example.com. vs example.com): Strip or strictly normalize trailing dots on both TLS SNI and HTTP Host/:authority headers before allowlist comparison, and reject multi-dot anomalies (example.com..) so a trailing dot cannot bypass exact-match string rules.
+- Internationalized Domain Names (IDN / Punycode xn--) Blocking: Reject xn-- Punycode labels in SNI and Host headers unless explicitly allowlisted, eliminating homograph spoofing against allowed domains without needing complex Unicode confusable tables in your TCB.
+- DNS TTL Clamping & Negative Caching: Clamp upstream DNS TTLs to a strict [min, max] window (e.g., 30s–300s) and cache NXDOMAIN responses briefly so a compromised workload cannot trigger continuous outbound DNS query floods (DNS cache-busting C2).
+- Inherited File Descriptor & Environment Scrubbing: On startup (and before exec/fork of your 4 worker processes), close all inherited FDs above stderr (close_range()), scrub envp, set umask(0077), and clear LD_PRELOAD / dynamic linker variables—or compile fully static (musl / static PIE) so there is no runtime dynamic linker in the TCB.
+- Seccomp SECCOMP_RET_KILL_PROCESS (Fail-Hard): Configure your Seccomp-BPF filters on each of the 4 processes to return SECCOMP_RET_KILL_PROCESS—not EPERM or ENOSYS—on any unexpected syscall so an exploit attempt immediately terminates the entire process group rather than probing for fallback syscalls.
+- Read-Only Executable Memory (W^X / MDWE): Enable prctl(PR_SET_MDWE, ...) (Memory-Deny-Write-Execute) on Linux so no worker process can map writable+executable memory (mmap / mprotect with PROT_WRITE | PROT_EXEC), neutralizing shellcode/JIT injection even if a memory bug were ever found.
+- Deterministic Startup Self-Test (KATs): Run fast Known-Answer Tests (KATs) at boot before opening listening sockets—verifying that canary replacement, SNI mismatch rejection, bogon blocking, and log hash-chaining all fail closed as expected—and abort startup if any assertion fails.
+- HTTP Expect Header Stripping (Expect: 100-continue): Beyond capping 100 Continue responses, strip or reject Expect headers from incoming client requests unless explicitly needed, and reject any non-100-continue expectation (417 Expectation Failed), preventing state-machine stalls across your 4-process pipeline.
+- HTTP Max-Forwards & Loop Detection (Via Header): Inject a static Via header and reject requests that already contain your proxy's Via token or Max-Forwards: 0 so a compromised workload cannot bounce traffic through your proxy into a routing loop.
+- HTTP/2 PING Frame Flood & Payload Enforcement: Cap PING frames per minute (e.g., max 1–2/min) and reject PING frames with ACK set that do not match a PING opaque 8-byte nonce the proxy itself generated—preventing an upstream C2 from using unsolicited PING ACK 8-byte payloads to beacon commands downstream.
+- Query String & Fragment (#) Handling: Strip URL fragments (#...) immediately at the parser boundary (clients shouldn't transmit fragments over the wire, and parsers disagree on how to route them), and enforce strict max query-parameter count and key/value length caps if query strings are permitted at all on a route.
+- Transparent Proxy (SO_ORIGINAL_DST / TPROXY) Loop & Direct-IP Spoofing Guard: If running as a bump-in-the-line transparent proxy, verify that the intercepted destination IP is not one of the proxy's own local interface IPs (getsockname != SO_ORIGINAL_DST), preventing a workload from connecting directly to the proxy's listener port to trigger infinite socket recursion or bypass SNI routing.
+- IPv6 Extension Header & Fragmentation Drop: At the host firewall (nftables/pf) or socket level, drop fragmented IPv4/IPv6 packets and IPv6 Hop-by-Hop / Routing extension headers (nexthdr filtering) before packets reach the proxy, eliminating fragment-overlap evasion and covert 8-byte extension-header channels.
+- TCP Timestamp (TCP_TIMESTAMP) & Window Scaling Normalization: Disable TCP timestamps (net.ipv4.tcp_timestamps = 0 or scrub via packet filter) if strict timing/uptime isolation is required, as raw TCP TSval fields leak host uptime and exact millisecond scheduling cadence across connections.
+- CSPRNG Separation (getrandom() / Reseeding): Ensure each worker process reseeds its local CSPRNG (getrandom(GRND_NONBLOCK) after fork(), never sharing userspace PRNG state across forked children) so leaf certificate nonces, HTTP/2 padding bytes, and jitter intervals cannot be predicted across connections.
+- Constant-Time Policy & Canary Lookup: Use constant-time comparison (subtle::ConstantTimeEq) not only when validating canary tokens, but also when matching hostnames/paths against sensitive allowlists if timing side channels between the isolated VM and the proxy are within your threat model.
+- Ephemeral Key Zeroization on Drop (zeroize::ZeroizeOnDrop): Ensure ephemeral ECDHE private keys, leaf-signing keys in memory, and swapped real API credentials implement ZeroizeOnDrop and are never cloned into String or Vec buffers that reallocate without wiping old heap pages.
+- Bounded IPC Queues & Backpressure (No Unbounded Channels): Every IPC pipe/socket between your 4 processes (decrypt → filter → encrypt and filter ↔ vm-vault) must have a strict, small bounded capacity. If encrypt stalls because an upstream server stops reading (TCP ZeroWindow), filter and decrypt must immediately stop reading from the client (TCP ZeroWindow propagation) rather than buffering unbounded data in userspace RAM.
+- Global Connection & Canary Concurrency Caps: Alongside per-connection limits, enforce a hard global cap on active concurrent worker processes (MaxWorkers) and active streams per canary ID so a compromised workload cannot fork-bomb your 1-process-per-connection supervisor or exhaust file descriptors.
+- Watchdog / Parent-Death Signal (PR_SET_PDEATHSIG): Set prctl(PR_SET_PDEATHSIG, SIGKILL) immediately after fork() in every child process (decrypt, filter, encrypt, vm-vault) so that if the supervisor or any sibling stage crashes or is killed, the remaining pipeline processes die instantaneously rather than lingering as orphaned processes holding open FDs or memory.
+- Nix a body Content-Length and Transfer-Encoding for every method but PUT and POST
 
 ### Things To Maybe add
 
-- Raw byte count logging (for anomaly detection).
-- Reconstruct headers to a constant order to prevent data exfiltration by headers (Ordered header allow list).
-- Detect poison canary or other policy violations and block source (not by modifying firewall rules) Potentially this could mean disabling the VMM network stack via out of band signalling. Canaries created via a cron job on an end user workstation that is a hash of a canary seed and moduls a time window T+1 to T-1.
+- Policy violations and block source (not by modifying firewall rules) Potentially this could mean disabling the VMM network stack via out of band signalling. Canaries created via a cron job on an end user workstation that is a hash of a canary seed and moduls a time window T+1 to T-1.
 - Put Honeypots/Tarpits on VMM virtual network segment to detect lateral movment attempts. Use out of band signalling to disable VMM network stack.
-- Chained event log (each entry contains its own hash and a hash of the previous entry), which includes basic connection information.
-- One process per connection; or - seperate processes for decryption, apply filtering (and whatnot), and re-encryption. This allows landlock to be applied seperately to each. And finally a forth process that reads key or configuration information from the vm-vault. That enables another process to request information for a specific destination host, without exposing the entire configuration file.
-- Ingress text normalization.
-- Streaming JSON structural scanner/validator (which counts `{`/`}` and `[`/`]`) without parsing json
-- Check that first few bytes for content-type look correct.
 
 ### Things NOT To Add
 
 - Token counting and billing (Other proxies already do this)
 - Decompression expands the TCB as well as uses an unknown amount of memory.
 - JSON parser. While it could be useful for normalization (removing white space), its complexity increase risk to much.
+- JSON secret exfiltration discovery, and normalization (other proxies exist for this). Parsing JSON would also be neccessary to detect poison canary and perform JSON normalization.
 - Reverse SSH socket to yubikey for touch autorization of data through proxy; or AFK detection, wherein nothing should be being sent if user is AFK.
 - TLS stack fingerprinting - by re-encrypting this already acts like a data diode.
 - DLP (Detect private IPs, propriatry, or confidental information leaving in a payload). There is software for DLP already.
-- Igress poison response detection. (This is an egress proxy and parsing and figuring out what represents poison is beyond the scope of this proxy)
+- Igress poison response detection. (This is an egress proxy and parsing and figuring out what represents poison[poison.md] is beyond the scope of this proxy). This does not contain the logic to parse responses from the LLM and determine if the response matches an mcp tool or an internal tool.
 - Normally data to an LLM is repeated. Detect patterns of not repeated data.
-- Chaining exfiltation. The detection complexity seems too high. This is when data is recived from one source, and relayed to an LLM with instructions to send the data somewhere else.
-- Canary and whatever else are likely base64 encoded, so it would not be easy to search for exfiltration of it.
+- Chaining exfiltation. The detection complexity seems too high. This is when data is recived from one source, and relayed to an LLM with instructions to send the data somewhere else. See [poison.md]
+- Parse content to find canaries and whatever else are likely base64 encoded or url escaped, or canaries broken across data frames so it would not be easy to search for exfiltration of it.
 
 ### Defect?
 
