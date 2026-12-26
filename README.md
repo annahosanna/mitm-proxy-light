@@ -165,11 +165,31 @@ The overall architecture is meant to be:
 - An subsituted API key must be scrubbed from a response (like a 401) so that it does not leak
 - rate limiting
 - be able to set violation action - for instance if rate limiting simply blocks until the issue backs off, it would have been better to cut the network stack completely.
+- TCP MSS / Window Clamping & Packet-Size Normalization: Even with HTTP/2 WINDOW_UPDATE enforcement, a malicious client can manipulate TCP receive windows or Maximum Segment Size (MSS) options to modulate packet bursts as a covert timing/size channel. Clamping socket SO_RCVBUF/SO_SNDBUF and disabling Nagle's algorithm (TCP_NODELAY) keeps framing deterministic.
+- Do not allow TLS downgrades
+- `ZeroizeOnDrop` so secrets never linger in heap
+- In HTTP/2, DATA frames with the PADDED flag can still be sent on GET, DELETE, or HEAD streams if a client sends a zero-length DATA frame padded with 255 bytes of zeros. Make sure your parser explicitly rejects any DATA frame (even 0-byte or pad-only frames) on methods outside PUT and POST—and note that some legitimate APIs (like PATCH for GitHub/REST APIs or DELETE with JSON bodies) may break unless configurable per route.
+- Fix if an upstream server returns a relative redirect (Location: /../admin or Location: https://evil.com), a client resolving it against the current origin can be tricked into protocol-relative cross-domain redirects (//evil.com). Enforce that Location headers must either be strictly https://<allowlisted-host>/... or a normalized single-slash relative path (/foo) without // or traversal sequences.
+- SOCK_SEQPACKET + SCM_RIGHTS vs. HTTP/2 Multiplexing in a 4-Process Split results in passing a socket FD via SCM_RIGHTS works cleanly when 1 TCP connection = 1 upstream stream (HTTP/1.1). However, if the client negotiates HTTP/2 (h2) and multiplexes 10 concurrent streams over one TLS connection, the decrypt process holds the single client TLS state, while the encrypt process holds the upstream TLS state. If decrypt and encrypt are separate processes, you cannot simply hand off the raw socket FD per stream—they must pass framed stream chunks over SOCK_SEQPACKET (or splice() pipes) with a stream-ID multiplexer header, which increases IPC state complexity.
+- Even if you strictly validate client requests, a compromised or malicious upstream server could send malformed HTTP/1.1 response framing (e.g., Transfer-Encoding: chunked alongside Content-Length, or extra bytes after Content-Length) to poison the connection pool for the next request. Enforce single-use upstream connections (close upstream TCP after every response) or apply the exact same strict framing validation to upstream responses as you do to client requests. (apply the same normalization inbound and outbound)
+- Strip Cookie and Set-Cookie unless explicitly required.
+- Never fall back to /etc/hosts or unvalidated system resolvers.
+- Ensure seccomp-bpf allowlist explicitly blocks io_uring_setup, io_uring_enter, and io_uring_register
+- Avoid HTTP/2 CONTINUATION Flood (CVE-2024-27316) Set max header list size
+- SETTINGS_HEADER_TABLE_SIZE = 0 on both client-facing and upstream connections to disable dynamic header compression completely
+- Ensure that if a client sends Expect: 100-continue on a GET, HEAD, or DELETE (or with Content-Length: 0), the proxy immediately rejects it rather than waiting for a body frame that will never arrive.
+- Set Unbound configure with EDNS0 PADDING (RFC 7830)
+- Enable sysctls net.ipv4.ip_local_port_range, net.ipv4.tcp_syncookies, and RFC 6528 cryptographic ISN generation
+- Set net.ipv6.conf.all.addr_gen_mode = 2
+- Ensure all downstream rejections close via TCP RST (SO_LINGER = 0) after sending your constant-size normalized 502 response
+- HEAD responses may include a Content-Length header indicating the size of the representation, but must never transmit a message body. (If an upstream server - or MITM bug - sends bytes after the \r\n\r\n of a HEAD response, those bytes will sit in the socket buffer and be interpreted as the next HTTP response)
+- HTTP/2 GOAWAY frames carry an optional variable-length Additional Debug Data field. Strip or zero-out GOAWAY debug payloads in both directions so neither the workload nor an upstream endpoint can use GOAWAY debug strings as an out-of-band signaling channel.
 
 ### Things To Maybe add
 
 - Policy violations and block source (not by modifying firewall rules) Potentially this could mean disabling the VMM network stack via out of band signalling. Canaries created via a cron job on an end user workstation that is a hash of a canary seed and moduls a time window T+1 to T-1.
 - Put Honeypots/Tarpits on VMM virtual network segment to detect lateral movment attempts. Use out of band signalling to disable VMM network stack.
+- If OOM errors link mimalloc or jemalloc (compiled statically without background threads) or bounding buffer pools upfront.
 
 ### Things NOT To Add
 
