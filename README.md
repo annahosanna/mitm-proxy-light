@@ -157,6 +157,14 @@ The overall architecture is meant to be:
 - Watchdog / Parent-Death Signal (PR_SET_PDEATHSIG): Set prctl(PR_SET_PDEATHSIG, SIGKILL) immediately after fork() in every child process (decrypt, filter, encrypt, vm-vault) so that if the supervisor or any sibling stage crashes or is killed, the remaining pipeline processes die instantaneously rather than lingering as orphaned processes holding open FDs or memory.
 - Nix a body Content-Length and Transfer-Encoding for every method but PUT and POST
 - Strip unicode and escaped characters from URL. They might be legal and if I ever find a site using the functionality I'll add it.
+- Do not allow external sites to redirect to internal sites (ssrf)
+- Do not allow external location headers to point to internal sites
+- Verifying that upstream servers present valid Signed Certificate Timestamps (SCTs) or valid OCSP stapled responses prevents a compromised CA from issuing rogue certificates for allowlisted domains.
+- Enforce consistent policy across both address families—or allowing IPv4-mapped IPv6 addresses, so you do not end up with something like `::ffff:127.0.0.1` bypassing an acl
+- Cron generated canaries are important in case one gets compromised, but it is also important to invalidate a suspected canary and wait for the next rotation
+- An subsituted API key must be scrubbed from a response so that it does not leak
+- rate limiting
+- be able to set violation action - for instance if rate limiting simply blocks until the issue backs off, it would have been better to cut the network stack completely.
 
 ### Things To Maybe add
 
@@ -177,6 +185,7 @@ The overall architecture is meant to be:
 - Igress poison response detection. (This is an egress proxy and parsing and figuring out what represents [poison](poison.md) is beyond the scope of this proxy). This does not contain the logic to parse responses from the LLM and determine if the response matches an mcp tool or an agent tool.
 - Normally data to an LLM is repeated. Detect patterns which do not repeat data.
 - Chaining exfiltation. The detection complexity seems too high. This is when data is recived from one source, and relayed to an LLM with instructions to send the data somewhere else. See [poison.md](poison.md)
+- Pcap logging
 
 ### Defect?
 
