@@ -161,8 +161,8 @@ The overall architecture is meant to be:
 - Do not allow external location headers to point to internal sites
 - Verifying that upstream servers present valid Signed Certificate Timestamps (SCTs) or valid OCSP stapled responses prevents a compromised CA from issuing rogue certificates for allowlisted domains.
 - Enforce consistent policy across both address families—or allowing IPv4-mapped IPv6 addresses, so you do not end up with something like `::ffff:127.0.0.1` bypassing an acl
-- Cron generated canaries are important in case one gets compromised, but it is also important to invalidate a suspected canary and wait for the next rotation
-- An subsituted API key must be scrubbed from a response so that it does not leak
+- Cron generated canaries are important in case one gets compromised, but it is also important to invalidate a suspected canary and wait for the next rotation on violation
+- An subsituted API key must be scrubbed from a response (like a 401) so that it does not leak
 - rate limiting
 - be able to set violation action - for instance if rate limiting simply blocks until the issue backs off, it would have been better to cut the network stack completely.
 
