@@ -12,7 +12,7 @@ To keep the TCB small, s6 is used for the init system.
 
 ### Why is it special
 
-There are already proxies out there such a as general purpose MITM proxies, as well as LLM targetted proxies (such as counting token use); however, this MITM proxy serves a different role in that is specialises in anti-exfiltration and C2 containment for isolated VMs, and is granularly targeted at per developer VMs. Since there are already good solutions for the other functionality - this tries to avoid reinventing them.
+There are already proxies out there such a as general purpose MITM proxies, as well as LLM targetted proxies (such as counting token use); however, this MITM proxy serves a different role in that it specialises in anti-exfiltration and C2 containment for isolated VMs, and is granularly targeted at per developer VMs. Since there are already good solutions for the other functionality - this tries to avoid reinventing them.
 
 ### Purpose
 
@@ -69,16 +69,16 @@ The overall architecture is meant to be:
 - A yubikey or secure enclave is used to store the ssh private key (touch required).
 - The IDE is assumed to be Zed.
 
-### Things To Add (Many more ideas and these do not even deal with the body)
+### Things To Add (Note this proxy does not deal with the content. There are many other proxies for that.)
 
-- Refuse compressed (gzip) data. That way I do not need to worry about a larger TCB, or memory issues it mimight cause
-- Validate content to remove invisible unicode characters. Add this as a configuration option to specific sites. This deals with headers not content.
+- Refuse compressed (gzip) data. That way I do not need to worry about a larger TCB, or memory issues it might cause
+- Validate (non body) content to remove invisible unicode characters. This deals with headers not content.
 - Add jitter to prevent exfiltration by inter packet delay, or send on constant wall clock modulas - but not just for certificate negotiation, rather every sse communication.
-- Method allow/deny
-- Path filtering (allowed paths, should parameters be passed in a URL, character normalization, strip invalid character). Potentially : multiple `method:content type:path` tuples to specifically limit access.
+- Method allow/deny per site or url
+- Path filtering (allowed paths, should parameters be passed in a URL, character normalization, strip invalid character). Potentially : multiple `method:content-type:path` tuples to specifically limit access.
 - Byte rate limit per canary
-- Byte limit for a single request (max and min).
-- Normalise characters in headers, case etc. to prevent exfiltration.
+- Byte limit for a single request (max and min). (Prevent trickling data or huge data dumps)
+- Normalise characters in headers, case, order etc. to prevent exfiltration.
 - Prevent long lived idle requests, potentially for C2. Keep-Alive / Idle Short bursts; drops after idle timeout (15–60s). VS.Held open for hours/days via TCP keep-alives or HTTP/2 PINGs; SSE / Streaming Bound to web apps; predictable media/API payloads. VS. long periods of silence punctuated by small command bursts; HTTP Framing Standard SETTINGS, flow control, and clean END_STREAM VS. Missing WINDOW_UPDATE, rhythmic 1-byte chunks, or PING abuse.
 - Explicit TLS ALPN Enforcement: Force ALPN negotiation strictly to http/1.1 or h2
 - Reject unknown protocols or raw TCP upgrades (Connection: Upgrade, WebSockets) to prevent tunnel smuggling over allowed ports.
@@ -87,7 +87,7 @@ The overall architecture is meant to be:
 - Block unsolicited server-pushed frames (PUSH_PROMISE in HTTP/2) or unexpected asynchronous downstream payloads.
 - Egress Domain & MIME-Type Allowlisting
 - Ignore old resume streams using Last-Event-ID headers
-- Filter content type, like not application/grpc
+- Filter content type, like not application/grpc (or allow only certain content types)
 - Restrict cypher suites
 - Check that the SNI matches A/AAAA record
 - sse is allowed to select sites
@@ -156,6 +156,7 @@ The overall architecture is meant to be:
 - Global Connection & Canary Concurrency Caps: Alongside per-connection limits, enforce a hard global cap on active concurrent worker processes (MaxWorkers) and active streams per canary ID so a compromised workload cannot fork-bomb your 1-process-per-connection supervisor or exhaust file descriptors.
 - Watchdog / Parent-Death Signal (PR_SET_PDEATHSIG): Set prctl(PR_SET_PDEATHSIG, SIGKILL) immediately after fork() in every child process (decrypt, filter, encrypt, vm-vault) so that if the supervisor or any sibling stage crashes or is killed, the remaining pipeline processes die instantaneously rather than lingering as orphaned processes holding open FDs or memory.
 - Nix a body Content-Length and Transfer-Encoding for every method but PUT and POST
+- Strip unicode and escaped characters from URL. They might be legal and if I ever find a site using the functionality I'll add it.
 
 ### Things To Maybe add
 
@@ -167,14 +168,15 @@ The overall architecture is meant to be:
 - Token counting and billing (Other proxies already do this)
 - Decompression expands the TCB as well as uses an unknown amount of memory.
 - JSON parser. While it could be useful for normalization (removing white space), its complexity increase risk to much.
-- JSON secret exfiltration discovery, and normalization (other proxies exist for this). Parsing JSON would also be neccessary to detect poison canary and perform JSON normalization. (actually poision cannaries or sensitive strings may be possible to be found with a regex without parsing json - but I'll think on that another day)
-- Reverse SSH socket to yubikey for touch autorization of data through proxy; or AFK detection, wherein nothing should be being sent if user is AFK.
+- JSON secret exfiltration via malformed json or sse. (other proxies exist for this). JSON normalization could use libraries such as: for json `canonprims-json`, `prek_json`, `serde_with + serde_json_canonicalizer`, `jsonschema`. For sse `sse-stream`, `sse-core`. For frame sanitazation `hyper + http-body-util`, `hyper`, `h2`
+- Detection of partial key words, either raw, based64 encoded, or base64 + url escape. And detect it broken across DATA frames.
+- Use of reverse SSH socket to yubikey for touch autorization of data through proxy
+- User AFK detection, wherein nothing should be being sent if user is AFK.
 - TLS stack fingerprinting - by re-encrypting this already acts like a data diode.
 - DLP (Detect private IPs, propriatry, or confidental information leaving in a payload). There is software for DLP already.
-- Igress poison response detection. (This is an egress proxy and parsing and figuring out what represents poison[poison.md] is beyond the scope of this proxy). This does not contain the logic to parse responses from the LLM and determine if the response matches an mcp tool or an internal tool.
-- Normally data to an LLM is repeated. Detect patterns of not repeated data.
-- Chaining exfiltation. The detection complexity seems too high. This is when data is recived from one source, and relayed to an LLM with instructions to send the data somewhere else. See [poison.md]
-- Parse content to find canaries and whatever else are likely base64 encoded or url escaped, or canaries broken across data frames so it would not be easy to search for exfiltration of it.
+- Igress poison response detection. (This is an egress proxy and parsing and figuring out what represents [poison](poison.md) is beyond the scope of this proxy). This does not contain the logic to parse responses from the LLM and determine if the response matches an mcp tool or an agent tool.
+- Normally data to an LLM is repeated. Detect patterns which do not repeat data.
+- Chaining exfiltation. The detection complexity seems too high. This is when data is recived from one source, and relayed to an LLM with instructions to send the data somewhere else. See [poison.md](poison.md)
 
 ### Defect?
 
